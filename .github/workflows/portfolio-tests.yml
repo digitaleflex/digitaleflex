@@ -31,6 +31,7 @@ jobs:
           node --check .github/scripts/portfolio/discovery.mjs
           node --check .github/scripts/portfolio/privacy.mjs
           node --check .github/scripts/portfolio/activity.mjs
+          node --check .github/scripts/portfolio/lifecycle.mjs
           node --check .github/scripts/repo-status.mjs
 
       - name: Run portfolio unit tests
