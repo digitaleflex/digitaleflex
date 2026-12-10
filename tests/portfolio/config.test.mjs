@@ -124,3 +124,16 @@ test("rejects unsupported YAML features instead of silently misparsing them", ()
   assert.throws(() => parsePortfolioYaml("selection: &defaults {}"), /anchors, aliases, tags and block scalars are not supported/);
   assert.throws(() => parsePortfolioYaml("selection:\n  pinned: [one, two]"), /only empty inline arrays and maps are supported/);
 });
+
+test("unknown priority and description references do not appear in warnings", () => {
+  const config = loadPortfolioConfig(`selection:
+  manual:
+    strategic_priorities:
+      owner/private-like-name: P1
+    descriptions:
+      owner/another-private-like-name: Curated description
+`, { knownPublicRepositories: ["owner/known"] });
+  const serialized = JSON.stringify(config.warnings);
+  assert.equal(serialized.includes("private-like-name"), false);
+  assert.equal(config.warnings.length, 2);
+});
