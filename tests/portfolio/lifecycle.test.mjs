@@ -162,19 +162,19 @@ test("classifies every public repository and reports per-repository errors", () 
   const results = classifyPortfolio([
     repository({ full_name: "owner/active" }),
     repository({ full_name: "owner/missing" }),
-    { private: true, full_name: "owner/private" },
   ], {
     "owner/active": activity({ score: 80 }),
   });
 
-  assert.equal(results.length, 3);
+  assert.equal(results.length, 2);
   assert.equal(results[0].lifecycle, "ACTIVE");
   assert.equal(results[0].classificationError, null);
   assert.equal(results[1].lifecycle, "UNKNOWN");
   assert.equal(results[1].reason, "activity_data_missing");
-  assert.equal(results[2].lifecycle, "UNKNOWN");
-  assert.equal(results[2].reason, "classification_error");
-  assert.ok(results[2].classificationError);
+  assert.equal(results[1].classificationError, null);
+  assert.throws(() => classifyPortfolio([
+    { private: true, full_name: "owner/private" },
+  ]), /public repositories only/);
 });
 
 test("rejects invalid threshold configurations", () => {
