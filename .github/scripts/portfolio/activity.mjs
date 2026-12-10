@@ -33,6 +33,11 @@ function parseNextLink(linkHeader) {
 function retryDelay(response, attempt) {
   const retryAfter = Number(getHeader(response.headers, "retry-after"));
   if (Number.isFinite(retryAfter) && retryAfter > 0) return retryAfter * 1000;
+
+  const reset = Number(getHeader(response.headers, "x-ratelimit-reset"));
+  if ((response.status === 403 || response.status === 429) && Number.isFinite(reset) && reset > 0) {
+    return Math.max(1000, reset * 1000 - Date.now());
+  }
   return Math.min(1000 * 2 ** attempt, 8000);
 }
 
