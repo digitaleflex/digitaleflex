@@ -1,0 +1,37 @@
+version: 1
+
+selection:
+  mode: hybrid
+  max_featured: 6
+  manual:
+    pinned: []
+    excluded: []
+    strategic_priorities: {}
+    descriptions: {}
+
+categories:
+  - cloud
+  - ai
+  - cybersecurity
+
+visibility:
+  mode: both
+  public_repositories: individual
+  private_repositories: aggregate_only
+  private_min_group_size: 5
+
+activity:
+  window_days: 30
+  dormant_after_days: 90
+  weights:
+    recency: 25
+    regularity: 25
+    meaningful: 20
+    issues_and_pull_requests: 10
+    releases: 10
+    ci_health: 10
+
+charts:
+  enabled: true
+  activity_window_days: 90
+  snapshot_retention_days: 365
