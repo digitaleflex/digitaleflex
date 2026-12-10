@@ -31,4 +31,4 @@ All thresholds are configurable. Boundary comparisons are deterministic.
 
 ## Batch behavior
 
-`classifyPortfolio` returns one result per input repository. Missing activity produces UNKNOWN. A malformed or private repository produces UNKNOWN with an explicit classificationError object rather than silently disappearing.
+`classifyPortfolio` returns one result per input public repository. Missing activity produces UNKNOWN. A malformed public repository produces UNKNOWN with an explicit classificationError object rather than silently disappearing. Private repositories are rejected at the batch boundary; their individual lifecycle and identity must not enter public portfolio output.
