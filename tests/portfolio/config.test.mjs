@@ -147,3 +147,12 @@ test("repository example projects.yml parses and validates", async () => {
   assert.equal(config.visibility.privateMinGroupSize, 5);
   assert.equal(config.activity.weights.recency, 25);
 });
+
+test("loads optional public project categories and rejects duplicates", () => {
+  const config = loadPortfolioConfig("categories:\n  - cloud\n  - ai");
+  assert.deepEqual(config.categories, ["cloud", "ai"]);
+  assert.throws(
+    () => loadPortfolioConfig("categories:\n  - cloud\n  - cloud"),
+    /categories\[1\]: duplicate entry/
+  );
+});
