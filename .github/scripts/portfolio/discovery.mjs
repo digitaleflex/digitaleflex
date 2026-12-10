@@ -1,6 +1,5 @@
 const DEFAULT_API = "https://api.github.com";
 const PER_PAGE = 100;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 function header(headers, name) {
   return headers?.get?.(name) ?? null;
