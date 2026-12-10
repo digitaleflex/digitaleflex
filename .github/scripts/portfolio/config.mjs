@@ -26,7 +26,7 @@ const DEFAULTS = Object.freeze({
   charts: { enabled: true, activityWindowDays: 90, snapshotRetentionDays: 365 },
 });
 
-const TOP_LEVEL_KEYS = new Set(["version", "selection", "visibility", "activity", "charts"]);
+const TOP_LEVEL_KEYS = new Set(["version", "selection", "visibility", "activity", "categories", "charts"]);
 const WEIGHT_KEYS = new Set([
   "recency", "regularity", "meaningful", "issues_and_pull_requests", "releases", "ci_health",
 ]);
@@ -267,6 +267,9 @@ export function normalizePortfolioConfig(raw = {}, { knownPublicRepositories = n
     fail("activity.weights", "at least one weight must be greater than zero");
   }
 
+  const categories = raw.categories ?? [];
+  assertStringArray(categories, "categories");
+
   const charts = raw.charts ?? {};
   assertObject(charts, "charts");
   assertKeys(charts, new Set(["enabled", "activity_window_days", "snapshot_retention_days"]), "charts");
@@ -296,6 +299,7 @@ export function normalizePortfolioConfig(raw = {}, { knownPublicRepositories = n
       dormantAfterDays: activity.dormant_after_days ?? DEFAULTS.activity.dormantAfterDays,
       weights: normalizedWeights,
     },
+    categories: [...categories],
     charts: {
       enabled: chartEnabled,
       activityWindowDays: charts.activity_window_days ?? DEFAULTS.charts.activityWindowDays,
