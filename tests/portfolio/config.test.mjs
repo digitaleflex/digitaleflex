@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import {
   parsePortfolioYaml,
   normalizePortfolioConfig,
@@ -136,4 +137,13 @@ test("unknown priority and description references do not appear in warnings", ()
   const serialized = JSON.stringify(config.warnings);
   assert.equal(serialized.includes("private-like-name"), false);
   assert.equal(config.warnings.length, 2);
+});
+
+test("repository example projects.yml parses and validates", async () => {
+  const source = await readFile(new URL("../../config/projects.yml", import.meta.url), "utf8");
+  const config = loadPortfolioConfig(source);
+  assert.equal(config.selection.mode, "hybrid");
+  assert.equal(config.visibility.privateRepositories, "aggregate_only");
+  assert.equal(config.visibility.privateMinGroupSize, 5);
+  assert.equal(config.activity.weights.recency, 25);
 });
