@@ -2,7 +2,7 @@
 
 ## File
 
-The portfolio policy lives in config/projects.yml. The example uses only public repository references and contains no secrets.
+The portfolio policy lives in config/projects.yml. The configuration supports project categories. The example uses only public repository references and contains no secrets.
 
 ## Supported YAML subset
 
