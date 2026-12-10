@@ -127,7 +127,7 @@ function dateOf(item, signal) {
   }
   if (signal === "workflowRuns") return item.created_at ?? null;
   if (signal === "releases") return item.published_at ?? null;
-  return item.updated_at ?? item.created_at ?? null;
+  return item.created_at ?? item.updated_at ?? null;
 }
 
 function messageOf(item, signal) {
@@ -169,9 +169,21 @@ function toSafeEvents(items, signal, { since, now, ignoredActors, automationPatt
     if (reason) {
       const key = `${reason}:${actor}`;
       filtered.set(key, (filtered.get(key) ?? 0) + 1);
+      if (signal === "workflowRuns") {
+        events.push({
+          date: new Date(timestamp).toISOString(),
+          actor,
+          conclusion: item.conclusion ?? null,
+          automationReason: reason,
+        });
+      }
       continue;
     }
-    events.push({ date: new Date(timestamp).toISOString(), actor });
+    events.push({
+      date: new Date(timestamp).toISOString(),
+      actor,
+      ...(signal === "workflowRuns" ? { conclusion: item.conclusion ?? null } : {}),
+    });
   }
   return {
     available: true,
@@ -237,8 +249,10 @@ export async function collectRepositoryActivity({
     try {
       const items = await listCollection(url, { ...options, extract });
       const filteredItems = items.filter((item) => {
-        if (name === "pullRequests" || name === "issues") {
-          return Date.parse(item.updated_at ?? item.created_at ?? "") >= since;
+        if (name === "issues") return !item.pull_request
+          && Date.parse(item.created_at ?? item.updated_at ?? "") >= since;
+        if (name === "pullRequests") {
+          return Date.parse(item.created_at ?? item.updated_at ?? "") >= since;
         }
         if (name === "releases") return Date.parse(item.published_at ?? "") >= since;
         return true;
@@ -265,6 +279,10 @@ export async function collectRepositoryActivity({
 }
 
 function normalizeWeights(weights = {}) {
+  const unknownWeights = Object.keys(weights).filter((name) => !Object.hasOwn(DEFAULT_ACTIVITY_WEIGHTS, name));
+  if (unknownWeights.length > 0) {
+    throw new RangeError(`Unknown activity weight(s): ${unknownWeights.join(", ")}`);
+  }
   const normalized = { ...DEFAULT_ACTIVITY_WEIGHTS, ...weights };
   for (const [name, value] of Object.entries(normalized)) {
     if (!Number.isFinite(value) || value < 0) {
@@ -300,7 +318,7 @@ export function calculateActivityScore(
   const weights = normalizeWeights(configuredWeights);
   const since = now - windowDays * 24 * 60 * 60 * 1000;
   const activitySignals = ["commits", "pullRequests", "issues", "releases"];
-  const automationFilteredCount = activitySignals.reduce(
+  const automationFilteredCount = [...activitySignals, "workflowRuns"].reduce(
     (sum, name) => sum + (signals[name]?.filteredAutomation ?? []).reduce((n, item) => n + item.count, 0),
     0,
   );
