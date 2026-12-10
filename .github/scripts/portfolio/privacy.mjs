@@ -72,7 +72,19 @@ export function buildPrivateAggregate(
   };
 }
 
+export function assertPrivateRecordsMinimized(repositories = []) {
+  if (!Array.isArray(repositories)) throw new TypeError("Repositories must be an array");
+  const allowedPrivateFields = new Set(["private", "archived", "fork", "pushed_at"]);
+  for (const repository of repositories.filter((item) => item?.private === true)) {
+    if (Object.keys(repository).some((field) => !allowedPrivateFields.has(field))) {
+      throw new Error("Privacy validation failed: raw private repository metadata reached the aggregation boundary");
+    }
+  }
+  return true;
+}
+
 export function createPublicPayload(repositories, options = {}) {
+  assertPrivateRecordsMinimized(repositories);
   return Object.freeze({
     publicPortfolio: buildPublicPortfolio(repositories),
     privateAggregate: buildPrivateAggregate(repositories, options),
@@ -82,6 +94,14 @@ export function createPublicPayload(repositories, options = {}) {
 export function assertNoPrivateLeak(payload, privateCanaries = []) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     throw new TypeError("Public payload must be an object");
+  }
+
+  const allowedPayloadFields = new Set(["publicPortfolio", "privateAggregate", "rendered"]);
+  if (Object.keys(payload).some((field) => !allowedPayloadFields.has(field))) {
+    throw new Error("Privacy validation failed: unapproved public artifact field");
+  }
+  if (payload.rendered != null && typeof payload.rendered !== "string") {
+    throw new TypeError("Rendered public artifact must be a string");
   }
 
   const serialized = JSON.stringify(payload);
@@ -104,8 +124,22 @@ export function assertNoPrivateLeak(payload, privateCanaries = []) {
     if (unexpectedFields.length > 0) {
       throw new Error("Privacy validation failed: unapproved public repository field");
     }
-    if (Array.isArray(repository.topics) && repository.topics.some((topic) => typeof topic !== "string")) {
-      throw new Error("Privacy validation failed: invalid public topics payload");
+    for (const [field, value] of Object.entries(repository)) {
+      if (field === "topics") {
+        if (!Array.isArray(value) || value.some((topic) => typeof topic !== "string")) {
+          throw new Error("Privacy validation failed: invalid public topics payload");
+        }
+      } else if (["private", "archived", "fork"].includes(field)) {
+        if (typeof value !== "boolean") {
+          throw new Error("Privacy validation failed: invalid public repository flag");
+        }
+      } else if (["stargazers_count", "forks_count", "open_issues_count"].includes(field)) {
+        if (!Number.isFinite(value)) {
+          throw new Error("Privacy validation failed: invalid public repository metric");
+        }
+      } else if (value !== null && typeof value !== "string") {
+        throw new Error("Privacy validation failed: invalid public repository metadata type");
+      }
     }
   }
 
@@ -124,8 +158,10 @@ export function assertNoPrivateLeak(payload, privateCanaries = []) {
     throw new Error("Privacy validation failed: suppressed private activity must be null");
   }
   if (!aggregate.private_count_suppressed
-    && (!Number.isInteger(aggregate.private_count) || aggregate.private_count < 0)) {
-    throw new Error("Privacy validation failed: invalid private count");
+    && (!Number.isInteger(aggregate.private_count)
+      || aggregate.private_count < 0
+      || (aggregate.private_count > 0 && aggregate.private_count < DEFAULT_MIN_GROUP_SIZE))) {
+    throw new Error("Privacy validation failed: invalid or unsafe private count");
   }
   if (!Number.isFinite(aggregate.active_window_days) || aggregate.active_window_days <= 0) {
     throw new Error("Privacy validation failed: invalid private activity window");
@@ -137,9 +173,18 @@ export function assertNoPrivateLeak(payload, privateCanaries = []) {
     && (!Number.isInteger(aggregate.active_count) || aggregate.active_count < 0)) {
     throw new Error("Privacy validation failed: invalid private activity count");
   }
-  if (!aggregate.private_count_suppressed && !aggregate.active_count_suppressed
-    && aggregate.active_count > aggregate.private_count) {
-    throw new Error("Privacy validation failed: private activity exceeds private repository count");
+  if (!aggregate.private_count_suppressed && !aggregate.active_count_suppressed) {
+    if (aggregate.active_count > aggregate.private_count) {
+      throw new Error("Privacy validation failed: private activity exceeds private repository count");
+    }
+    if (aggregate.private_count === 0 && aggregate.active_count !== 0) {
+      throw new Error("Privacy validation failed: activity exists without private repositories");
+    }
+    if (aggregate.private_count > 0
+      && (aggregate.active_count < DEFAULT_MIN_GROUP_SIZE
+        || aggregate.private_count - aggregate.active_count < DEFAULT_MIN_GROUP_SIZE)) {
+      throw new Error("Privacy validation failed: unsafe private activity cohort");
+    }
   }
 
   return true;
