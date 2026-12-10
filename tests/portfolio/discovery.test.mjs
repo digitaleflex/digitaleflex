@@ -138,3 +138,47 @@ test("supports configurable fork and archived repository inclusion", async () =>
 test("requires a token", async () => {
   await assert.rejects(() => listRepositories(), /GitHub token is required/);
 });
+
+test("discovers more than 500 repositories without a fixed page ceiling", async () => {
+  let calls = 0;
+  const fetchImpl = async (url) => {
+    calls += 1;
+    const page = Number(new URL(url).searchParams.get("page"));
+    if (page <= 5) {
+      return response(Array.from({ length: 100 }, (_, index) => {
+        const id = (page - 1) * 100 + index + 1;
+        return { id, full_name: `owner/repo-${id}`, private: false };
+      }));
+    }
+    if (page === 6) {
+      return response([{ id: 501, full_name: "owner/repo-501", private: false }]);
+    }
+    return response([]);
+  };
+
+  const result = await listRepositories({ token: "test-token", fetchImpl, sleep: async () => {} });
+  assert.equal(calls, 6);
+  assert.equal(result.complete, true);
+  assert.equal(result.discoveredCount, 501);
+  assert.equal(result.repositories.length, 501);
+});
+
+test("does not return partial results as complete after a later-page API failure", async () => {
+  let calls = 0;
+  const fetchImpl = async (url) => {
+    calls += 1;
+    const page = Number(new URL(url).searchParams.get("page"));
+    if (page === 1) {
+      return response(Array.from({ length: 100 }, (_, index) => ({
+        id: index + 1, full_name: `owner/repo-${index + 1}`, private: false,
+      })));
+    }
+    return response({ message: "forbidden" }, 403);
+  };
+
+  await assert.rejects(
+    () => listRepositories({ token: "test-token", fetchImpl, retries: 0, sleep: async () => {} }),
+    /GitHub API 403/
+  );
+  assert.equal(calls, 2);
+});
