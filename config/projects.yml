@@ -9,6 +9,11 @@ selection:
     strategic_priorities: {}
     descriptions: {}
 
+categories:
+  - cloud
+  - ai
+  - cybersecurity
+
 visibility:
   mode: both
   public_repositories: individual
