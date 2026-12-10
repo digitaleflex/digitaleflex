@@ -270,3 +270,37 @@ test("rejects unknown activity weight names", () => {
     /Unknown activity weight/
   );
 });
+
+test("honors GitHub rate-limit reset timestamps", async () => {
+  let commitCalls = 0;
+  const delays = [];
+  const resetAt = Math.ceil(Date.now() / 1000) + 4;
+  const fetchImpl = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith("/commits")) {
+      commitCalls += 1;
+      if (commitCalls === 1) {
+        return response({}, 403, {
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": String(resetAt),
+        });
+      }
+      return response([]);
+    }
+    if (parsed.pathname.endsWith("/pulls")) return response([]);
+    if (parsed.pathname.endsWith("/issues")) return response([]);
+    if (parsed.pathname.endsWith("/releases")) return response([]);
+    if (parsed.pathname.endsWith("/actions/runs")) return response({ workflow_runs: [] });
+    return response([], 404);
+  };
+  await collectRepositoryActivity({
+    token: "token",
+    repository: { full_name: "owner/public", private: false },
+    apiBase: "https://api.github.test",
+    now: NOW,
+    fetchImpl,
+    sleep: async (ms) => delays.push(ms),
+  });
+  assert.equal(commitCalls, 2);
+  assert.ok(delays[0] >= 1000);
+});
