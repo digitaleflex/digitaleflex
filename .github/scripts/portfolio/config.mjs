@@ -190,11 +190,12 @@ function assertStringArray(value, path) {
 }
 function assertStringMap(value, path, { priorities = false, maxLength = Infinity } = {}) {
   assertObject(value, path);
-  for (const [key, entry] of Object.entries(value)) {
-    if (!key.trim() || typeof entry !== "string" || !entry.trim()) fail(`${path}.${key}`, "expected a non-empty string");
-    if (priorities && !["P0", "P1", "P2", "P3"].includes(entry)) fail(`${path}.${key}`, "priority must be P0, P1, P2 or P3");
-    if (entry.length > maxLength) fail(`${path}.${key}`, `must not exceed ${maxLength} characters`);
-  }
+  Object.entries(value).forEach(([key, entry], index) => {
+    const entryPath = `${path}[${index}]`;
+    if (!key.trim() || typeof entry !== "string" || !entry.trim()) fail(entryPath, "expected a non-empty string");
+    if (priorities && !["P0", "P1", "P2", "P3"].includes(entry)) fail(entryPath, "priority must be P0, P1, P2 or P3");
+    if (entry.length > maxLength) fail(entryPath, `must not exceed ${maxLength} characters`);
+  });
 }
 
 export function normalizePortfolioConfig(raw = {}, { knownPublicRepositories = null } = {}) {
@@ -323,20 +324,20 @@ export function normalizePortfolioConfig(raw = {}, { knownPublicRepositories = n
         }
       });
     }
-    for (const name of Object.keys(strategicPriorities)) {
+    Object.keys(strategicPriorities).forEach((name, index) => {
       if (!known.has(name)) warnings.push({
-        path: `selection.manual.strategic_priorities.${name}`,
+        path: `selection.manual.strategic_priorities[${index}]`,
         code: "unknown_repository_reference",
         message: "This reference does not match a discovered public repository.",
       });
-    }
-    for (const name of Object.keys(descriptions)) {
+    });
+    Object.keys(descriptions).forEach((name, index) => {
       if (!known.has(name)) warnings.push({
-        path: `selection.manual.descriptions.${name}`,
+        path: `selection.manual.descriptions[${index}]`,
         code: "unknown_repository_reference",
         message: "This reference does not match a discovered public repository.",
       });
-    }
+    });
   }
 
   return normalized;
