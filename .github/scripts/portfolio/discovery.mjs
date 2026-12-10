@@ -1,14 +1,6 @@
 const DEFAULT_API = "https://api.github.com";
 const PER_PAGE = 100;
 
-function parseNextPage(linkHeader) {
-  if (!linkHeader) return null;
-  const next = linkHeader.split(",").find((part) => /rel="next"/.test(part));
-  if (!next) return null;
-  const match = next.match(/[?&]page=(\d+)/);
-  return match ? Number(match[1]) : null;
-}
-
 function retryDelay(response, attempt) {
   const retryAfter = Number(response.headers.get("retry-after"));
   if (Number.isFinite(retryAfter) && retryAfter > 0) return retryAfter * 1000;
