@@ -33,6 +33,7 @@ jobs:
           node --check .github/scripts/portfolio/activity.mjs
           node --check .github/scripts/portfolio/lifecycle.mjs
           node --check .github/scripts/portfolio/selection.mjs
+          node --check .github/scripts/portfolio/config.mjs
           node --check .github/scripts/repo-status.mjs
 
       - name: Run portfolio unit tests
