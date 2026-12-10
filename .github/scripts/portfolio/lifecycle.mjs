@@ -31,8 +31,8 @@ function resolveThresholds(overrides = {}) {
   if (!Number.isInteger(thresholds.dormantAfterDays) || thresholds.dormantAfterDays < 1) {
     throw new RangeError("dormantAfterDays must be a positive integer");
   }
-  if (!Number.isInteger(thresholds.maintenanceMaxCommits)) {
-    throw new RangeError("maintenanceMaxCommits must be an integer");
+  if (!Number.isInteger(thresholds.maintenanceMaxCommits) || thresholds.maintenanceMaxCommits < 0) {
+    throw new RangeError("maintenanceMaxCommits must be a non-negative integer");
   }
   if (thresholds.minimumCoveragePercent > 100) {
     throw new RangeError("minimumCoveragePercent cannot exceed 100");
@@ -145,6 +145,9 @@ export function classifyPortfolio(
   { strategicPriorities = {}, thresholds = {} } = {},
 ) {
   if (!Array.isArray(repositories)) throw new TypeError("Repositories must be an array");
+  if (repositories.some((repository) => repository?.private !== false)) {
+    throw new Error("Portfolio lifecycle classification accepts public repositories only");
+  }
 
   return repositories.map((repository) => {
     const key = repository?.full_name;
