@@ -127,9 +127,19 @@ export function assertNoPrivateLeak(payload, privateCanaries = []) {
     && (!Number.isInteger(aggregate.private_count) || aggregate.private_count < 0)) {
     throw new Error("Privacy validation failed: invalid private count");
   }
+  if (!Number.isFinite(aggregate.active_window_days) || aggregate.active_window_days <= 0) {
+    throw new Error("Privacy validation failed: invalid private activity window");
+  }
+  if (aggregate.private_count_suppressed && !aggregate.active_count_suppressed) {
+    throw new Error("Privacy validation failed: activity cannot be exposed when the group count is suppressed");
+  }
   if (!aggregate.active_count_suppressed
     && (!Number.isInteger(aggregate.active_count) || aggregate.active_count < 0)) {
     throw new Error("Privacy validation failed: invalid private activity count");
+  }
+  if (!aggregate.private_count_suppressed && !aggregate.active_count_suppressed
+    && aggregate.active_count > aggregate.private_count) {
+    throw new Error("Privacy validation failed: private activity exceeds private repository count");
   }
 
   return true;
