@@ -328,12 +328,14 @@ export function calculateActivityScore(
       const timestamp = Date.parse(event.date ?? "");
       return Number.isFinite(timestamp) && timestamp >= since && timestamp <= now;
     });
-  const activityAvailable = activitySignals.some((name) => signals[name]?.available === true);
+  const availableActivitySources = activitySignals.filter((name) => signals[name]?.available === true);
+  const activityAvailable = availableActivitySources.length > 0;
+  const activitySourceCoverage = availableActivitySources.length / activitySignals.length;
 
   const components = {};
-  const addComponent = (name, available, score, reason = null) => {
+  const addComponent = (name, available, score, reason = null, effectiveWeight = weights[name]) => {
     components[name] = available
-      ? { available: true, score: Math.round(Math.max(0, Math.min(100, score))), weight: weights[name] }
+      ? { available: true, score: Math.round(Math.max(0, Math.min(100, score))), weight: effectiveWeight }
       : { available: false, score: null, weight: weights[name], reason: reason ?? "signal_unavailable" };
   };
 
@@ -346,8 +348,9 @@ export function calculateActivityScore(
       : Math.max(0, 100 * (1 - daysSinceActivity / windowDays));
     const activeDays = new Set(timestamps.map((timestamp) => new Date(timestamp).toISOString().slice(0, 10))).size;
     const expectedActiveDays = Math.max(1, windowDays * 0.2);
-    addComponent("recency", true, recencyScore);
-    addComponent("regularity", true, countScore(activeDays, expectedActiveDays));
+    addComponent("recency", true, recencyScore, null, weights.recency * activitySourceCoverage);
+    addComponent("regularity", true, countScore(activeDays, expectedActiveDays), null,
+      weights.regularity * activitySourceCoverage);
   } else {
     addComponent("recency", false, null, "no_activity_sources_available");
     addComponent("regularity", false, null, "no_activity_sources_available");
@@ -357,10 +360,13 @@ export function calculateActivityScore(
   addComponent("meaningful", signals.commits?.available === true,
     countScore(commits.length, 10), signals.commits?.reason);
 
-  const issuePrAvailable = signals.issues?.available === true || signals.pullRequests?.available === true;
+  const availableIssuePrSources = [signals.issues, signals.pullRequests]
+    .filter((signal) => signal?.available === true).length;
+  const issuePrAvailable = availableIssuePrSources > 0;
   const issuePrCount = humanEvents(signals.issues).length + humanEvents(signals.pullRequests).length;
   addComponent("issuesAndPullRequests", issuePrAvailable,
-    countScore(issuePrCount, 5), signals.issues?.reason ?? signals.pullRequests?.reason);
+    countScore(issuePrCount, 5), signals.issues?.reason ?? signals.pullRequests?.reason,
+    weights.issuesAndPullRequests * (availableIssuePrSources / 2));
 
   const releasesAvailable = signals.releases?.available === true;
   addComponent("releases", releasesAvailable,
@@ -395,6 +401,10 @@ export function calculateActivityScore(
       availableComponents: availableComponents.map(([name]) => name),
       missingComponents: Object.entries(components).filter(([, component]) => !component.available)
         .map(([name, component]) => ({ name, reason: component.reason })),
+      availableSignals: Object.entries(signals).filter(([, signal]) => signal?.available === true)
+        .map(([name]) => name),
+      unavailableSignals: Object.entries(signals).filter(([, signal]) => signal?.available !== true)
+        .map(([name, signal]) => ({ name, reason: signal?.reason ?? "not_collected" })),
     },
     components,
     counts: {
