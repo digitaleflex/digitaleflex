@@ -4,6 +4,7 @@ import {
   buildPublicPortfolio,
   buildPrivateAggregate,
   createPublicPayload,
+  assertPrivateRecordsMinimized,
   assertNoPrivateLeak,
 } from "../../.github/scripts/portfolio/privacy.mjs";
 
@@ -78,13 +79,13 @@ test("suppresses activity when one side of the activity split is too small", () 
   assert.equal(aggregate.active_count_suppressed, true);
 });
 
-test("ignores future timestamps when calculating private activity", () => {
+test("suppresses future-only activity cohorts instead of exposing a small group", () => {
   const aggregate = buildPrivateAggregate([
     ...Array.from({ length: 5 }, () => ({ private: true, pushed_at: "2026-12-11T00:00:00Z" })),
     ...Array.from({ length: 5 }, () => ({ private: true, pushed_at: "2026-10-01T00:00:00Z" })),
   ], { now: Date.parse("2026-12-10T12:00:00Z"), minGroupSize: 5 });
-  assert.equal(aggregate.active_count, 0);
-  assert.equal(aggregate.active_count_suppressed, false);
+  assert.equal(aggregate.active_count, null);
+  assert.equal(aggregate.active_count_suppressed, true);
 });
 
 test("rejects private identifiers embedded in public artifacts", () => {
@@ -142,4 +143,32 @@ test("rejects unapproved private aggregate fields and unsafe suppression states"
 test("validates aggregate options", () => {
   assert.throws(() => buildPrivateAggregate([], { minGroupSize: 1 }), /minGroupSize/);
   assert.throws(() => buildPrivateAggregate([], { activeWindowDays: 0 }), /activeWindowDays/);
+});
+
+test("rejects raw private identifiers before aggregation", () => {
+  assert.throws(() => createPublicPayload([
+    {
+      private: true,
+      id: "private-id",
+      full_name: "owner/private-project",
+      pushed_at: "2026-12-10T00:00:00Z",
+    },
+  ]), /raw private repository metadata/);
+  assert.equal(assertPrivateRecordsMinimized([
+    { private: true, archived: false, fork: false, pushed_at: null },
+  ]), true);
+});
+
+test("rejects unknown public payload fields", () => {
+  assert.throws(() => assertNoPrivateLeak({
+    publicPortfolio: [],
+    privateAggregate: {
+      private_count: 0,
+      private_count_suppressed: false,
+      active_window_days: 30,
+      active_count: 0,
+      active_count_suppressed: false,
+    },
+    privateRepositoryNames: ["owner/secret"],
+  }), /unapproved public artifact field/);
 });
