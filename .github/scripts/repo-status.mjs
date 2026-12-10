@@ -48,8 +48,19 @@ function ci(run) {
   return "failing";
 }
 
-function safeCount(value, suppressed) {
+function safePrivateCount(value, suppressed) {
   return suppressed ? "suppressed (<5)" : String(value);
+}
+
+function safePrivateActivity(value, suppressed) {
+  return suppressed ? "suppressed (small cohort)" : String(value);
+}
+
+function isWithinDays(timestamp, days, now = Date.now()) {
+  if (!timestamp) return false;
+  const pushedAt = Date.parse(timestamp);
+  const age = now - pushedAt;
+  return Number.isFinite(pushedAt) && age >= 0 && age < days * DAY;
 }
 
 async function main() {
@@ -71,18 +82,14 @@ async function main() {
   const runs = await Promise.all(shown.map(latestPublicRun));
 
   const publicCount = repositories.length;
-  const active24 = repositories.filter((repository) =>
-    repository.pushed_at && Date.now() - new Date(repository.pushed_at) < DAY
-  ).length;
-  const active7 = repositories.filter((repository) =>
-    repository.pushed_at && Date.now() - new Date(repository.pushed_at) < 7 * DAY
-  ).length;
+  const active24 = repositories.filter((repository) => isWithinDays(repository.pushed_at, 1)).length;
+  const active7 = repositories.filter((repository) => isWithinDays(repository.pushed_at, 7)).length;
   const failing = runs.filter((run) => ci(run) === "failing").length;
 
   const body = [
     "| Public repos | Private repos | Public active 24h | Public active 7d | Private active 30d | Public CI failing |",
     "|:---:|:---:|:---:|:---:|:---:|:---:|",
-    `| **${publicCount}** | ${safeCount(privateAggregate.private_count, privateAggregate.private_count_suppressed)} | ${active24} | ${active7} | ${safeCount(privateAggregate.active_count, privateAggregate.active_count_suppressed)} | ${failing} |`,
+    `| **${publicCount}** | ${safePrivateCount(privateAggregate.private_count, privateAggregate.private_count_suppressed)} | ${active24} | ${active7} | ${safePrivateActivity(privateAggregate.active_count, privateAggregate.active_count_suppressed)} | ${failing} |`,
   ].join("\n");
 
   const readme = await readFile(README, "utf8");
