@@ -91,7 +91,7 @@ test("missing signals are unknown, excluded from score and reduce confidence", (
   assert.equal(result.components.issuesAndPullRequests.available, false);
   assert.equal(result.components.releases.score, null);
   assert.equal(result.components.ciHealth.score, null);
-  assert.equal(result.confidence, "MEDIUM");
+  assert.equal(result.confidence, "LOW");
   assert.ok(result.activityScore > 0 && result.activityScore <= 100);
 });
 
