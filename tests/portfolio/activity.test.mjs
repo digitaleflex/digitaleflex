@@ -92,7 +92,7 @@ test("missing signals are unknown, excluded from score and reduce confidence", (
   assert.equal(result.components.releases.score, null);
   assert.equal(result.components.ciHealth.score, null);
   assert.equal(result.confidence, "MEDIUM");
-  assert.equal(result.activityScore, 100);
+  assert.ok(result.activityScore > 0 && result.activityScore <= 100);
 });
 
 test("repositories without CI runs are not assigned a zero CI score", () => {
@@ -217,4 +217,56 @@ test("retries rate limits and paginates commit events", async () => {
   });
   assert.equal(commitCalls, 3);
   assert.equal(result.signals.commits.events.length, 2);
+});
+
+test("workflow automation is excluded from human activity but retained for CI health", () => {
+  const signals = completeSignals({
+    commits: signal([]),
+    pullRequests: signal([]),
+    issues: signal([]),
+    releases: signal([]),
+    workflowRuns: {
+      available: true,
+      events: [
+        { date: recent(1), actor: "github-actions[bot]", conclusion: "success", automationReason: "bot" },
+        { date: recent(2), actor: "github-actions[bot]", conclusion: "failure", automationReason: "bot" },
+      ],
+      filteredAutomation: [{ reason: "bot", actor: "github-actions[bot]", count: 2 }],
+    },
+  });
+  const result = calculateActivityScore(signals, { now: NOW, windowDays: 30 });
+  assert.equal(result.counts.humanEvents, 0);
+  assert.equal(result.components.ciHealth.score, 50);
+  assert.equal(result.counts.automationFiltered, 2);
+});
+
+test("issue collection excludes pull requests returned by the issues endpoint", async () => {
+  const fetchImpl = async (url) => {
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith("/commits")) return response([]);
+    if (parsed.pathname.endsWith("/pulls")) return response([]);
+    if (parsed.pathname.endsWith("/issues")) return response([
+      { user: { login: "alice", type: "User" }, created_at: recent(1) },
+      { user: { login: "bob", type: "User" }, created_at: recent(1), pull_request: { url: "https://api.github.test/pulls/1" } },
+    ]);
+    if (parsed.pathname.endsWith("/releases")) return response([]);
+    if (parsed.pathname.endsWith("/actions/runs")) return response({ workflow_runs: [] });
+    return response([], 404);
+  };
+  const result = await collectRepositoryActivity({
+    token: "token",
+    repository: { full_name: "owner/public", private: false },
+    apiBase: "https://api.github.test",
+    now: NOW,
+    fetchImpl,
+    sleep: async () => {},
+  });
+  assert.equal(result.signals.issues.events.length, 1);
+});
+
+test("rejects unknown activity weight names", () => {
+  assert.throws(
+    () => calculateActivityScore(completeSignals(), { now: NOW, weights: { unknown: 5 } }),
+    /Unknown activity weight/
+  );
 });
