@@ -30,7 +30,7 @@ test("normalizes public metadata but minimizes private repository records", () =
   assert.equal("id" in privateRepo, false);
 });
 
-test("discovers all pages and deduplicates repositories by stable id", async () => {
+test("follows GitHub Link pagination and deduplicates by stable id", async () => {
   let calls = 0;
   const fetchImpl = async (url) => {
     calls += 1;
@@ -39,15 +39,21 @@ test("discovers all pages and deduplicates repositories by stable id", async () 
       const first = Array.from({ length: 100 }, (_, index) => ({
         id: index + 1, full_name: `owner/repo-${index + 1}`, private: false,
       }));
-      return response(first);
+      return response(first, 200, {
+        link: '<https://api.github.test/user/repos?page=2&per_page=100>; rel="next", <https://api.github.test/user/repos?page=3&per_page=100>; rel="last"',
+      });
     }
     return response([
       { id: 100, full_name: "owner/repo-100-updated", private: false },
       { id: 101, full_name: "owner/repo-101", private: false },
-    ]);
+    ], 200, {
+      link: '<https://api.github.test/user/repos?page=1&per_page=100>; rel="first", <https://api.github.test/user/repos?page=1&per_page=100>; rel="prev"',
+    });
   };
 
-  const result = await listRepositories({ token: "test-token", fetchImpl, sleep: async () => {} });
+  const result = await listRepositories({
+    token: "test-token", apiBase: "https://api.github.test", fetchImpl, sleep: async () => {},
+  });
   assert.equal(calls, 2);
   assert.equal(result.complete, true);
   assert.equal(result.discoveredCount, 101);
@@ -55,20 +61,80 @@ test("discovers all pages and deduplicates repositories by stable id", async () 
   assert.equal(result.repositories.find((repo) => repo.id === "100").full_name, "owner/repo-100-updated");
 });
 
+test("uses a safe pagination fallback when a fetch adapter omits Link headers", async () => {
+  let calls = 0;
+  const fetchImpl = async (url) => {
+    calls += 1;
+    const page = Number(new URL(url).searchParams.get("page"));
+    if (page === 1) {
+      return response(Array.from({ length: 100 }, (_, index) => ({
+        id: index + 1, full_name: `owner/repo-${index + 1}`, private: false,
+      })));
+    }
+    return response([]);
+  };
+  const result = await listRepositories({ token: "test-token", fetchImpl, sleep: async () => {} });
+  assert.equal(calls, 2);
+  assert.equal(result.complete, true);
+  assert.equal(result.discoveredCount, 100);
+});
+
+test("reports an empty first page as a complete discovery", async () => {
+  const result = await listRepositories({
+    token: "test-token", fetchImpl: async () => response([]), sleep: async () => {},
+  });
+  assert.equal(result.complete, true);
+  assert.equal(result.discoveredCount, 0);
+});
+
 test("rejects incomplete repository records", () => {
   assert.throws(() => normalizeRepository({ id: 1 }), /stable id or full_name/);
 });
 
-test("retries transient server errors", async () => {
+test("retries transient server errors and rate limits", async () => {
   let calls = 0;
   const fetchImpl = async () => {
     calls += 1;
     if (calls === 1) return response({}, 503);
+    if (calls === 2) return response({}, 403, { "x-ratelimit-remaining": "0", "retry-after": "1" });
     return response([]);
   };
 
+  const delays = [];
+  const result = await listRepositories({
+    token: "test-token", fetchImpl, sleep: async (ms) => delays.push(ms),
+  });
+  assert.equal(calls, 3);
+  assert.equal(delays.length, 2);
+  assert.equal(result.complete, true);
+});
+
+test("retries transient network errors", async () => {
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    if (calls === 1) throw new Error("temporary network failure");
+    return response([]);
+  };
   const result = await listRepositories({ token: "test-token", fetchImpl, sleep: async () => {} });
   assert.equal(calls, 2);
   assert.equal(result.complete, true);
-  assert.equal(result.discoveredCount, 0);
+});
+
+test("supports configurable fork and archived repository inclusion", async () => {
+  const fetchImpl = async () => response([
+    { id: 1, full_name: "owner/normal", private: false, fork: false, archived: false },
+    { id: 2, full_name: "owner/fork", private: false, fork: true, archived: false },
+    { id: 3, full_name: "owner/archived", private: false, fork: false, archived: true },
+  ]);
+  const result = await listRepositories({
+    token: "test-token", fetchImpl, includeForks: false, includeArchived: false,
+  });
+  assert.deepEqual(result.repositories.map((repo) => repo.full_name), ["owner/normal"]);
+  assert.equal(result.discoveredCount, 3);
+  assert.equal(result.includedCount, 1);
+});
+
+test("requires a token", async () => {
+  await assert.rejects(() => listRepositories(), /GitHub token is required/);
 });
