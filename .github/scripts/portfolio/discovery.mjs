@@ -1,40 +1,67 @@
 const DEFAULT_API = "https://api.github.com";
 const PER_PAGE = 100;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function header(headers, name) {
+  return headers?.get?.(name) ?? null;
+}
 
 function retryDelay(response, attempt) {
-  const retryAfter = Number(response.headers.get("retry-after"));
+  const retryAfter = Number(header(response.headers, "retry-after"));
   if (Number.isFinite(retryAfter) && retryAfter > 0) return retryAfter * 1000;
-  const reset = Number(response.headers.get("x-ratelimit-reset"));
+
+  const reset = Number(header(response.headers, "x-ratelimit-reset"));
   if (response.status === 403 && Number.isFinite(reset) && reset > 0) {
     return Math.max(1000, reset * 1000 - Date.now());
   }
   return Math.min(1000 * 2 ** attempt, 8000);
 }
 
+function isRetryable(response) {
+  return response.status === 429
+    || response.status >= 500
+    || (response.status === 403 && (
+      header(response.headers, "x-ratelimit-remaining") === "0"
+      || header(response.headers, "retry-after") !== null
+    ));
+}
+
+function nextLink(linkHeader) {
+  if (!linkHeader) return null;
+  for (const part of linkHeader.split(",")) {
+    const match = part.match(/<([^>]+)>\s*;\s*rel="([^"]+)"/);
+    if (match && match[2].split(/\s+/).includes("next")) return match[1];
+  }
+  return null;
+}
+
 async function requestJson(url, { token, fetchImpl, retries, sleep }) {
   for (let attempt = 0; ; attempt += 1) {
-    const response = await fetchImpl(url, {
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${token}`,
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "digitaleflex-portfolio-intelligence",
-      },
-    });
-
-    if (response.ok) return response.json();
-
-    const retryable = response.status === 429
-      || response.status >= 500
-      || (response.status === 403 && (
-        response.headers.get("x-ratelimit-remaining") === "0"
-        || response.headers.has("retry-after")
-      ));
-
-    if (!retryable || attempt >= retries) {
-      throw new Error(`GitHub API ${response.status} for repository discovery`);
+    let response;
+    try {
+      response = await fetchImpl(url, {
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${token}`,
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": "digitaleflex-portfolio-intelligence",
+        },
+      });
+    } catch (error) {
+      if (attempt >= retries) {
+        throw new Error("GitHub repository discovery failed due to a network error", { cause: error });
+      }
+      await sleep(Math.min(1000 * 2 ** attempt, 8000));
+      continue;
     }
 
+    if (response.ok) {
+      return { data: await response.json(), link: header(response.headers, "link") };
+    }
+
+    if (!isRetryable(response) || attempt >= retries) {
+      throw new Error(`GitHub API ${response.status} for repository discovery`);
+    }
     await sleep(retryDelay(response, attempt));
   }
 }
@@ -79,43 +106,72 @@ export async function listRepositories({
   fetchImpl = fetch,
   retries = 3,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  includeForks = true,
+  includeArchived = true,
 } = {}) {
   if (!token) throw new Error("A GitHub token is required for repository discovery");
 
   const repositoriesById = new Map();
-  let page = 1;
+  const baseUrl = `${apiBase.replace(/\/$/, "")}/user/repos`;
+  const initialUrl = new URL(baseUrl);
+  initialUrl.search = new URLSearchParams({
+    visibility: "all",
+    sort: "pushed",
+    per_page: String(PER_PAGE),
+    page: "1",
+  }).toString();
+
+  let currentUrl = initialUrl.toString();
+  let fallbackPage = 1;
   let complete = false;
+  const visited = new Set();
 
-  while (page !== null) {
-    const url = new URL(`${apiBase.replace(/\/$/, "")}/user/repos`);
-    url.search = new URLSearchParams({
-      affiliation: "owner",
-      visibility: "all",
-      sort: "pushed",
-      per_page: String(PER_PAGE),
-      page: String(page),
-    }).toString();
+  while (currentUrl) {
+    if (visited.has(currentUrl)) {
+      throw new Error("GitHub pagination returned a repeated next-page URL");
+    }
+    visited.add(currentUrl);
 
-    const batch = await requestJson(url.toString(), { token, fetchImpl, retries, sleep });
-    if (!Array.isArray(batch)) throw new TypeError("GitHub repository response must be an array");
+    const { data, link } = await requestJson(currentUrl, { token, fetchImpl, retries, sleep });
+    if (!Array.isArray(data)) {
+      throw new TypeError("GitHub repository response must be an array");
+    }
 
-    for (const repository of batch) {
+    for (const repository of data) {
       if (repository?.id == null) continue;
       repositoriesById.set(String(repository.id), repository);
     }
 
-    const nextPage = parseNextPage(
-      // The response wrapper is intentionally not exposed by requestJson; use
-      // the page length as a safe fallback for GitHub's standard pagination.
-      null
-    );
-    page = batch.length === PER_PAGE ? page + 1 : null;
-    if (page === null) complete = true;
+    const linkedNext = nextLink(link);
+    if (link !== null) {
+      currentUrl = linkedNext;
+      complete = currentUrl === null;
+    } else if (data.length === PER_PAGE) {
+      // Compatibility fallback for fetch adapters that do not expose Link headers.
+      fallbackPage += 1;
+      const nextUrl = new URL(baseUrl);
+      nextUrl.search = new URLSearchParams({
+        visibility: "all",
+        sort: "pushed",
+        per_page: String(PER_PAGE),
+        page: String(fallbackPage),
+      }).toString();
+      currentUrl = nextUrl.toString();
+    } else {
+      currentUrl = null;
+      complete = true;
+    }
   }
 
+  const normalized = [...repositoriesById.values()]
+    .map(normalizeRepository)
+    .filter((repository) => includeForks || !repository.fork)
+    .filter((repository) => includeArchived || !repository.archived);
+
   return {
-    repositories: [...repositoriesById.values()].map(normalizeRepository),
+    repositories: normalized,
     complete,
     discoveredCount: repositoriesById.size,
+    includedCount: normalized.length,
   };
 }
