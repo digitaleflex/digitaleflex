@@ -1,24 +1,20 @@
-// Updates the "live repositories" section of README.md with the current state
-// of every repository (public + private) owned by the token's user.
-//
-// Env:
-//   GH_TOKEN       Personal access token with read access to all repos (required for private repos)
-//   PRIVATE_REPOS  show | mask (default) | hide  — how private repos appear in the PUBLIC README
-//   MAX_REPOS      how many of the most recently updated repos get their CI state checked (default 20)
-//   GITHUB_API_URL API base (default https://api.github.com)
+// Updates the public portfolio section of README.md.
+// Private repository records are reduced to privacy-safe aggregates before publication.
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
+import { listRepositories } from "./portfolio/discovery.mjs";
+import { createPublicPayload, assertNoPrivateLeak } from "./portfolio/privacy.mjs";
 
 const API = process.env.GITHUB_API_URL || "https://api.github.com";
 const TOKEN = process.env.GH_TOKEN;
-const MODE = ["show", "hide"].includes(process.env.PRIVATE_REPOS) ? process.env.PRIVATE_REPOS : "mask";
 const MAX = Number(process.env.MAX_REPOS || 20);
 const README = process.env.README_PATH || "README.md";
 const START = "<!-- REPO-STATUS:START -->";
 const END = "<!-- REPO-STATUS:END -->";
 const DAY = 24 * 3600 * 1000;
 
-if (!TOKEN) throw new Error("GH_TOKEN is missing: add a REPO_STATUS_TOKEN secret (PAT with repo read access).");
+if (!TOKEN) throw new Error("GH_TOKEN is missing: add a REPO_STATUS_TOKEN secret (PAT with repository read access).");
+if (!Number.isInteger(MAX) || MAX < 1) throw new Error("MAX_REPOS must be a positive integer.");
 
 async function gh(path) {
   const res = await fetch(API + path, {
@@ -33,77 +29,111 @@ async function gh(path) {
   return res.json();
 }
 
-async function listRepos() {
-  const all = [];
-  for (let page = 1; page <= 5; page++) {
-    const batch = await gh(`/user/repos?affiliation=owner&visibility=all&sort=pushed&per_page=100&page=${page}`);
-    all.push(...batch);
-    if (batch.length < 100) break;
-  }
-  return all;
-}
-
-async function latestRun(repo) {
+async function latestPublicRun(repository) {
   try {
     const data = await gh(
-      `/repos/${repo.full_name}/actions/runs?per_page=1&branch=${encodeURIComponent(repo.default_branch)}`
+      `/repos/${repository.full_name}/actions/runs?per_page=1&branch=${encodeURIComponent(repository.default_branch || "")}`
     );
     return data.workflow_runs[0];
   } catch {
-    return undefined; // Actions disabled, empty repo…
+    return undefined;
   }
 }
 
 function ci(run) {
-  if (!run) return "➖";
-  if (run.status !== "completed") return "🟡 running";
-  if (["success", "neutral", "skipped"].includes(run.conclusion)) return "🟢 passing";
-  if (run.conclusion === "cancelled") return "⚪ cancelled";
-  return "🔴 failing";
+  if (!run) return "none";
+  if (run.status !== "completed") return "running";
+  if (["success", "neutral", "skipped"].includes(run.conclusion)) return "passing";
+  if (run.conclusion === "cancelled") return "cancelled";
+  return "failing";
+}
+
+function safePrivateCount(value, suppressed) {
+  return suppressed ? "suppressed (<5)" : String(value);
+}
+
+function safePrivateActivity(value, suppressed) {
+  return suppressed ? "suppressed (small cohort)" : String(value);
+}
+
+function isWithinDays(timestamp, days, now = Date.now()) {
+  if (!timestamp) return false;
+  const pushedAt = Date.parse(timestamp);
+  const age = now - pushedAt;
+  return Number.isFinite(pushedAt) && age >= 0 && age < days * DAY;
 }
 
 async function main() {
-  let repos = (await listRepos()).filter((r) => !r.archived);
-  if (MODE === "hide") repos = repos.filter((r) => !r.private);
-  repos.sort((a, b) => new Date(b.pushed_at) - new Date(a.pushed_at));
+  const discovery = await listRepositories({
+    token: TOKEN,
+    apiBase: API,
+    includeForks: true,
+    includeArchived: false,
+  });
+  if (!discovery.complete) {
+    throw new Error("Repository discovery is incomplete; refusing to publish README metrics.");
+  }
 
-  const shown = repos.slice(0, MAX);
-  const runs = await Promise.all(shown.map(latestRun));
+  const { publicPortfolio, privateAggregate } = createPublicPayload(discovery.repositories);
+  const repositories = [...publicPortfolio].sort(
+    (a, b) => new Date(b.pushed_at || 0) - new Date(a.pushed_at || 0)
+  );
+  const shown = repositories.slice(0, MAX);
+  const runs = await Promise.all(shown.map(latestPublicRun));
 
-  const pub = repos.filter((r) => !r.private).length;
-  const priv = repos.length - pub;
-  const active24 = repos.filter((r) => Date.now() - new Date(r.pushed_at) < DAY).length;
-  const active7 = repos.filter((r) => Date.now() - new Date(r.pushed_at) < 7 * DAY).length;
-  const failing = runs.filter((r) => ci(r).includes("failing")).length;
+  const publicCount = repositories.length;
+  const active24 = repositories.filter((repository) => isWithinDays(repository.pushed_at, 1)).length;
+  const active7 = repositories.filter((repository) => isWithinDays(repository.pushed_at, 7)).length;
+  const failing = runs.filter((run) => ci(run) === "failing").length;
 
   const body = [
-    `| 📦 Repos | 🌍 Public | 🔒 Private | 🔥 Active 24h | 📅 Active 7d | 🔴 CI failing |`,
-    `|:---:|:---:|:---:|:---:|:---:|:---:|`,
-    `| **${repos.length}** | ${pub} | ${priv} | ${active24} | ${active7} | ${failing} |`,
+    "| Public repos | Private repos | Public active 24h | Public active 7d | Private active 30d | Public CI failing |",
+    "|:---:|:---:|:---:|:---:|:---:|:---:|",
+    `| **${publicCount}** | ${safePrivateCount(privateAggregate.private_count, privateAggregate.private_count_suppressed)} | ${active24} | ${active7} | ${safePrivateActivity(privateAggregate.active_count, privateAggregate.active_count_suppressed)} | ${failing} |`,
   ].join("\n");
 
   const readme = await readFile(README, "utf8");
-  const s = readme.indexOf(START);
-  const e = readme.indexOf(END);
-  if (s === -1 || e === -1) throw new Error(`Markers ${START} / ${END} not found in ${README}`);
+  const start = readme.indexOf(START);
+  const end = readme.indexOf(END);
+  if (start === -1 || end === -1 || end < start) {
+    throw new Error(`Markers ${START} / ${END} not found in ${README}`);
+  }
 
-  // Fingerprint of the real state: only commit when something actually changed.
   const state = shown
-    .map((r, i) => [r.id, r.pushed_at, r.open_issues_count, ci(runs[i]), Date.now() - new Date(r.pushed_at) < DAY].join(":"))
+    .map((repository, index) => [
+      repository.id,
+      repository.pushed_at,
+      repository.open_issues_count,
+      ci(runs[index]),
+    ].join(":"))
     .join("|");
-  const fingerprint = createHash("sha1").update(`${MODE}|${repos.length}|${pub}|${active24}|${active7}|${state}`).digest("hex").slice(0, 12);
-  const current = readme.slice(s + START.length, e);
+  const fingerprint = createHash("sha1")
+    .update(JSON.stringify({ publicCount, privateAggregate, active24, active7, state }))
+    .digest("hex")
+    .slice(0, 12);
+
+  const current = readme.slice(start + START.length, end);
   if (current.includes(`fingerprint:${fingerprint}`) && process.env.FORCE !== "1") {
-    console.log("No change in repository state — README untouched.");
+    console.log("No change in public portfolio state — README untouched.");
     return;
   }
+
   const stamp = `<sub>⏱️ Auto-updated ${new Date().toISOString().replace("T", " ").slice(0, 16)} UTC · times in UTC</sub>`;
-  const updated = readme.slice(0, s + START.length) + `\n<!-- fingerprint:${fingerprint} -->\n${body}\n${stamp}\n` + readme.slice(e);
+  const updated = readme.slice(0, start + START.length)
+    + `\n<!-- fingerprint:${fingerprint} -->\n${body}\n${stamp}\n`
+    + readme.slice(end);
+
+  // Validate both the structured payload and the exact text that will be committed.
+  assertNoPrivateLeak({
+    publicPortfolio,
+    privateAggregate,
+    rendered: updated,
+  });
   await writeFile(README, updated);
-  console.log(`README updated: ${repos.length} repos (${pub} public / ${priv} private), ${failing} failing.`);
+  console.log(`README updated: ${publicCount} public repositories; private details remain aggregated.`);
 }
 
-main().catch((err) => {
-  console.error(err.message);
+main().catch((error) => {
+  console.error(error.message);
   process.exit(1);
 });

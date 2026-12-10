@@ -26,5 +26,11 @@ jobs:
         with:
           node-version: 20
 
+      - name: Check portfolio scripts syntax
+        run: |
+          node --check .github/scripts/portfolio/discovery.mjs
+          node --check .github/scripts/portfolio/privacy.mjs
+          node --check .github/scripts/repo-status.mjs
+
       - name: Run portfolio unit tests
         run: node --test tests/portfolio/*.test.mjs
