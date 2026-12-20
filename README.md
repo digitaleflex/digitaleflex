@@ -36,11 +36,11 @@ Security isn't a feature I add at the end. It's built in **from day one**.
 > What I'm shipping right now — public **and** private repositories, refreshed automatically by a GitHub Action.
 
 <!-- REPO-STATUS:START -->
-<!-- fingerprint:23dafed72bb4 -->
+<!-- fingerprint:84674512ff9c -->
 | Public repos | Private repos | Public active 24h | Public active 7d | Private active 30d | Public CI failing |
 |:---:|:---:|:---:|:---:|:---:|:---:|
 | **213** | 0 | 5 | 8 | 0 | 5 |
-<sub>⏱️ Auto-updated 2026-12-20 16:00 UTC · times in UTC</sub>
+<sub>⏱️ Auto-updated 2026-12-20 20:15 UTC · times in UTC</sub>
 <!-- REPO-STATUS:END -->
 
 ---
